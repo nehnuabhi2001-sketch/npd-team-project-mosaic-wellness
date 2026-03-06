@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Consumer Gap Radar</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}" />
+</head>
+<body>
+    <main class="page-shell">
+        <header class="hero">
+            <div>
+                <p class="eyebrow">D2C Opportunity Intelligence</p>
+                <h1>Consumer Gap Radar</h1>
+                <p class="subtitle">
+                    Map unmet consumer needs from live Reddit conversations, trend demand, and strategy intelligence.
+                </p>
+            </div>
+            <div class="hero-meta">
+                <div class="meta-item">
+                    <span>AI Strategy Mode</span>
+                    <strong id="aiModeBadge">Loading...</strong>
+                </div>
+                <div class="meta-item">
+                    <span>Cache Window</span>
+                    <strong id="cacheWindow">-</strong>
+                </div>
+            </div>
+        </header>
+
+        <section class="control-panel">
+            <label for="queryInput">Category / Use-case to Analyze</label>
+            <div class="search-row">
+                <input id="queryInput" type="text" placeholder="Examples: natural deodorant, anti-dandruff serum, gut health gummies" />
+                <button id="analyzeBtn" type="button">Run Radar</button>
+            </div>
+            <p id="statusMessage" class="status-message"></p>
+        </section>
+
+        <section id="results" class="results hidden">
+            <div class="metrics-grid">
+                <article class="metric-card">
+                    <h3>Trend Score</h3>
+                    <p id="trendScore">-</p>
+                    <span id="trendMomentum" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Discussion Volume</h3>
+                    <p id="discussionVolume">-</p>
+                    <span id="sourceDocs" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Opportunity Score</h3>
+                    <p id="opportunityScore">-</p>
+                    <span id="opportunityClass" class="pill">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Confidence</h3>
+                    <p id="confidenceScore">-</p>
+                    <span id="cacheHit" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Market Value</h3>
+                    <p id="marketValue">-</p>
+                    <span id="marketLabel" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Demand Index</h3>
+                    <p id="demandIndex">-</p>
+                    <span id="trendAverage" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Competition Gap</h3>
+                    <p id="gapScore">-</p>
+                    <span id="gapInsight" class="small">-</span>
+                </article>
+                <article class="metric-card">
+                    <h3>Last Run</h3>
+                    <p id="generatedAt">-</p>
+                    <span id="reportMode" class="small">-</span>
+                </article>
+            </div>
+
+            <div class="panel-grid">
+                <article class="panel">
+                    <h2>Pain Point Heatmap</h2>
+                    <div id="painHeatmap" class="heatmap"></div>
+                </article>
+
+                <article class="panel">
+                    <h2>Top Opportunities</h2>
+                    <ul id="opportunityList" class="stack-list"></ul>
+                </article>
+
+                <article class="panel">
+                    <h2>Evidence Snippets</h2>
+                    <ul id="evidenceList" class="stack-list"></ul>
+                </article>
+            </div>
+
+            <div class="panel-grid second-row">
+                <article class="panel">
+                    <h2>Founder Strategy Report</h2>
+                    <div id="founderReport"></div>
+                </article>
+
+                <article class="panel">
+                    <h2>Recent Analyses</h2>
+                    <div id="historyList" class="history-list"></div>
+                </article>
+
+                <article class="panel">
+                    <h2>Signal Diagnostics</h2>
+                    <div id="diagnostics"></div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const queryInput = document.getElementById("queryInput");
+        const analyzeBtn = document.getElementById("analyzeBtn");
+        const statusMessage = document.getElementById("statusMessage");
+        const resultsSection = document.getElementById("results");
+
+        const aiModeBadge = document.getElementById("aiModeBadge");
+        const cacheWindow = document.getElementById("cacheWindow");
+
+        function escapeHtml(value) {
+            return String(value)
+                .replaceAll("&", "&amp;")
+                .replaceAll("<", "&lt;")
+                .replaceAll(">", "&gt;")
+                .replaceAll('"', "&quot;")
+                .replaceAll("'", "&#039;");
+        }
+
+        function setStatus(message, isError = false) {
+            statusMessage.textContent = message;
+            statusMessage.className = isError ? "status-message error" : "status-message";
+        }
+
+        function toLocalDate(iso) {
+            try {
+                return new Date(iso).toLocaleString();
+            } catch {
+                return iso;
+            }
+        }
+
+        function scoreClass(scoreLabel) {
+            const key = String(scoreLabel || "").toLowerCase();
+            if (key === "high") return "pill high";
+            if (key === "moderate") return "pill moderate";
+            return "pill weak";
+        }
+
+        async function loadConfig() {
+            try {
+                const response = await fetch("/config");
+                if (!response.ok) return;
+                const config = await response.json();
+                aiModeBadge.textContent = config.anthropic_enabled ? "Anthropic Enabled" : "Heuristic Mode";
+                aiModeBadge.className = config.anthropic_enabled ? "good" : "neutral";
+                cacheWindow.textContent = `${config.cache_ttl_seconds}s`;
+            } catch {
+                aiModeBadge.textContent = "Unknown";
+            }
+        }
+
+        function renderPainHeatmap(painPoints) {
+            const items = Object.entries(painPoints || {}).sort((a, b) => b[1] - a[1]);
+            if (!items.length) {
+                return "<p class='small'>No complaint signals found.</p>";
+            }
+
+            const maxCount = Math.max(...items.map(([, count]) => count), 1);
+            return items
+                .map(([pain, count]) => {
+                    const width = Math.round((count / maxCount) * 100);
+                    return `
+                        <div class="heat-item">
+                            <div class="heat-label"><span>${escapeHtml(pain)}</span><strong>${count}</strong></div>
+                            <div class="bar-track"><span class="bar-fill" style="width:${width}%"></span></div>
+                        </div>
+                    `;
+                })
+                .join("");
+        }
+
+        function renderOpportunities(list) {
+            if (!list || !list.length) {
+                return "<li class='empty'>No opportunities detected.</li>";
+            }
+            return list
+                .map((item) => `
+                    <li>
+                        <h4>${escapeHtml(item.title)}</h4>
+                        <p><strong>Pain point:</strong> ${escapeHtml(item.pain_point)} (${item.count} mentions)</p>
+                        <p><strong>Priority:</strong> ${escapeHtml(item.priority)}</p>
+                        <p>${escapeHtml(item.rationale)}</p>
+                    </li>
+                `)
+                .join("");
+        }
+
+        function renderEvidence(list) {
+            if (!list || !list.length) {
+                return "<li class='empty'>No complaint-backed snippets captured in this run.</li>";
+            }
+            return list
+                .map((item) => {
+                    const tags = (item.pain_points || []).map((p) => `<span>${escapeHtml(p)}</span>`).join("");
+                    return `
+                        <li>
+                            <p>${escapeHtml(item.text)}</p>
+                            <div class="tag-row">${tags}</div>
+                            <a href="${escapeHtml(item.source_url)}" target="_blank" rel="noreferrer">Open source</a>
+                        </li>
+                    `;
+                })
+                .join("");
+        }
+
+        function renderFounderReport(report) {
+            const recs = (report?.strategic_recommendations || [])
+                .map((rec) => `<li>${escapeHtml(rec)}</li>`)
+                .join("");
+
+            return `
+                <p><strong>Category:</strong> ${escapeHtml(report?.category || "-")}</p>
+                <p><strong>Top Opportunity:</strong> ${escapeHtml(report?.top_opportunity?.title || "-")}</p>
+                <p>${escapeHtml(report?.top_opportunity?.rationale || "-")}</p>
+                <h4>Recommendations</h4>
+                <ol>${recs || "<li>No recommendations yet.</li>"}</ol>
+            `;
+        }
+
+        function renderDiagnostics(data) {
+            return `
+                <p><strong>Reddit documents:</strong> ${data?.source_diagnostics?.reddit_documents ?? 0}</p>
+                <p><strong>Evidence snippets:</strong> ${data?.source_diagnostics?.evidence_items ?? 0}</p>
+                <p><strong>Complaint mentions:</strong> ${data?.source_diagnostics?.complaint_mentions ?? 0}</p>
+                <p><strong>Signal breakdown:</strong></p>
+                <ul>
+                    <li>Complaints: ${data?.opportunity_score?.signal_breakdown?.consumer_complaints ?? 0}</li>
+                    <li>Trend demand: ${data?.opportunity_score?.signal_breakdown?.trend_demand ?? 0}</li>
+                    <li>Conversation volume: ${data?.opportunity_score?.signal_breakdown?.conversation_volume ?? 0}</li>
+                </ul>
+            `;
+        }
+
+        function renderAnalysis(data) {
+            resultsSection.classList.remove("hidden");
+
+            document.getElementById("trendScore").textContent = String(data.trend_score);
+            document.getElementById("trendMomentum").textContent = `Momentum: ${data.trend_details.momentum}`;
+            document.getElementById("discussionVolume").textContent = String(data.discussion_volume);
+            document.getElementById("sourceDocs").textContent = `Docs: ${data.source_diagnostics.reddit_documents}`;
+
+            document.getElementById("opportunityScore").textContent = String(data.opportunity_score.score);
+            const opportunityClass = document.getElementById("opportunityClass");
+            opportunityClass.textContent = data.opportunity_score.classification;
+            opportunityClass.className = scoreClass(data.opportunity_score.classification);
+
+            document.getElementById("confidenceScore").textContent = `${Math.round((data.opportunity_score.confidence || 0) * 100)}%`;
+            document.getElementById("cacheHit").textContent = data.cache_hit ? "Cache: Hit" : "Cache: Miss";
+
+            document.getElementById("marketValue").textContent = `$${Number(data.market_opportunity.estimated_market_value).toLocaleString()}`;
+            document.getElementById("marketLabel").textContent = data.market_opportunity.market_label;
+            document.getElementById("demandIndex").textContent = String(data.market_opportunity.demand_index);
+            document.getElementById("trendAverage").textContent = `Avg trend: ${data.trend_details.average}`;
+
+            document.getElementById("gapScore").textContent = `${data.competition_gap.gap_score}/100`;
+            document.getElementById("gapInsight").textContent = data.competition_gap.insight;
+
+            document.getElementById("generatedAt").textContent = toLocalDate(data.generated_at);
+            document.getElementById("reportMode").textContent = `Report: ${data.founder_report.report_mode}`;
+
+            document.getElementById("painHeatmap").innerHTML = renderPainHeatmap(data.pain_points);
+            document.getElementById("opportunityList").innerHTML = renderOpportunities(data.top_opportunities);
+            document.getElementById("evidenceList").innerHTML = renderEvidence(data.evidence_snippets);
+            document.getElementById("founderReport").innerHTML = renderFounderReport(data.founder_report);
+            document.getElementById("diagnostics").innerHTML = renderDiagnostics(data);
+        }
+
+        async function loadHistory() {
+            try {
+                const response = await fetch("/history?limit=10");
+                if (!response.ok) return;
+                const rows = await response.json();
+                const container = document.getElementById("historyList");
+
+                if (!rows.length) {
+                    container.innerHTML = "<p class='small'>No analyses saved yet.</p>";
+                    return;
+                }
+
+                container.innerHTML = rows
+                    .map((item) => `
+                        <button class="history-item" data-run-id="${item.run_id}">
+                            <strong>${escapeHtml(item.query)}</strong>
+                            <span>${escapeHtml(item.classification)} | Score: ${item.opportunity_score}</span>
+                            <span>${toLocalDate(item.generated_at)}</span>
+                        </button>
+                    `)
+                    .join("");
+
+                container.querySelectorAll(".history-item").forEach((button) => {
+                    button.addEventListener("click", async () => {
+                        const runId = button.getAttribute("data-run-id");
+                        if (!runId) return;
+                        setStatus("Loading saved analysis...");
+                        try {
+                            const detail = await fetch(`/history/${runId}`);
+                            if (!detail.ok) throw new Error("Could not load this run.");
+                            const data = await detail.json();
+                            renderAnalysis(data);
+                            setStatus(`Loaded run #${runId}.`);
+                        } catch (error) {
+                            setStatus(error.message, true);
+                        }
+                    });
+                });
+            } catch {
+                // Silent fallback for history panel.
+            }
+        }
+
+        async function analyze() {
+            const query = queryInput.value.trim();
+            if (!query) {
+                setStatus("Enter a query before running the radar.", true);
+                return;
+            }
+
+            analyzeBtn.disabled = true;
+            setStatus("Analyzing conversations, trends, and market gap...");
+
+            try {
+                const response = await fetch(`/analyze/${encodeURIComponent(query)}`);
+                if (!response.ok) {
+                    const err = await response.json();
+                    throw new Error(err.detail || "Unexpected server error");
+                }
+
+                const data = await response.json();
+                renderAnalysis(data);
+                setStatus(`Analysis complete for '${query}'.`);
+                await loadHistory();
+            } catch (error) {
+                setStatus(`Analysis failed: ${error.message}`, true);
+            } finally {
+                analyzeBtn.disabled = false;
+            }
+        }
+
+        analyzeBtn.addEventListener("click", analyze);
+        queryInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+                analyze();
+            }
+        });
+
+        loadConfig();
+        loadHistory();
+    </script>
+</body>
+</html>

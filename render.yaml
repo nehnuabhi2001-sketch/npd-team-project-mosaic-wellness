@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: consumer-gap-radar
+    env: python
+    plan: free
+    rootDir: .
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: ANALYSIS_CACHE_TTL
+        value: "900"
+      - key: TRENDS_GEO
+        value: IN
+      - key: AMAZON_BASE_URL
+        value: https://www.amazon.in
